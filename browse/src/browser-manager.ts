@@ -226,15 +226,27 @@ export class BrowserManager {
     }
 
     if (extensionsDir) {
-      launchArgs.push(
-        `--disable-extensions-except=${extensionsDir}`,
-        `--load-extension=${extensionsDir}`,
-        '--window-position=-9999,-9999',
-        '--window-size=1,1',
-      );
+      // Skip --load-extension when running against a custom Chromium build that
+      // already bakes the extension in (e.g., GBrowser / GStack Browser.app).
+      // Loading it twice causes a ServiceWorkerState::SetWorkerId DCHECK crash.
+      if (!isCustomChromium()) {
+        launchArgs.push(
+          `--disable-extensions-except=${extensionsDir}`,
+          `--load-extension=${extensionsDir}`,
+        );
+      }
+      launchArgs.push('--window-position=-9999,-9999', '--window-size=1,1');
       useHeadless = false; // extensions require headed mode; off-screen window simulates headless
       console.log(`[browse] Extensions loaded from: ${extensionsDir}`);
     }
+
+    // Support custom Chromium binary via GSTACK_CHROMIUM_PATH (same as launchHeaded).
+    // Falls back to standard Playwright Chromium when unset or path does not exist.
+    const headlessCloakPath = process.env.GSTACK_CHROMIUM_PATH;
+    const headlessCloakExec = headlessCloakPath && require('fs').existsSync(headlessCloakPath)
+      ? headlessCloakPath
+      : undefined;
+    if (headlessCloakExec) console.log(`[browse] Using custom Chromium: ${headlessCloakExec}`);
 
     this.browser = await chromium.launch({
       headless: useHeadless,
@@ -244,6 +256,7 @@ export class BrowserManager {
       chromiumSandbox: process.platform !== 'win32',
       ...(launchArgs.length > 0 ? { args: launchArgs } : {}),
       ...(this.proxyConfig ? { proxy: this.proxyConfig } : {}),
+      ...(headlessCloakExec ? { executablePath: headlessCloakExec } : {}),
     });
 
     // Chromium crash → exit with clear message
